@@ -1169,21 +1169,33 @@
         if (isTest) alert("اكتب اسم قناة ntfy واحفظ البيانات الأول.");
         return false;
       }
+
+      const encodedTopic = encodeURIComponent(topic);
+      const summary = (itemsSnapshot || []).map(i => `${i.title} x${i.qty}`).join(" | ");
+      const textBody = isTest
+        ? "Test Order - OUF Store: Test notification from admin panel"
+        : `New Order ${orderRecord.code} | ${orderRecord.customerName} | ${orderRecord.phone || "-"} | ${orderRecord.paymentMethod} | ${orderRecord.total} EGP | ${summary}`;
+
+      // محاولة 1: POST بسيط بدون هيدرات Preflight
       try {
-        const summary = (itemsSnapshot || []).map(i => `${i.title} x${i.qty}`).join(" | ");
-        const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+        const res = await fetch(`https://ntfy.sh/${encodedTopic}`, {
           method: "POST",
-          headers: {
-            "Title": isTest ? "Test Order - OUF Store" : `New Order ${orderRecord.code}`,
-            "Priority": "high",
-            "Tags": "shopping_cart"
-          },
-          body: isTest
-            ? "Test notification from OUF Store admin panel"
-            : `${orderRecord.customerName} | ${orderRecord.phone || "-"} | ${orderRecord.paymentMethod} | ${orderRecord.total} EGP | ${summary}`
+          body: textBody
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        if (isTest) alert("تم إرسال إشعار الاختبار بنجاح، شيك تطبيق ntfy.");
+        if (res.ok) {
+          if (isTest) alert("تم إرسال إشعار الاختبار بنجاح، شيك تطبيق ntfy.");
+          return true;
+        }
+      } catch (_) {}
+
+      // محاولة 2: no-cors عشان لو السيرفر استقبل الطلب والمتصفح حجب قراءة الرد
+      try {
+        await fetch(`https://ntfy.sh/${encodedTopic}`, {
+          method: "POST",
+          mode: "no-cors",
+          body: textBody
+        });
+        if (isTest) alert("تم إرسال طلب الاختبار (وضع التوافق). افتح تطبيق ntfy وتأكد من وصوله.");
         return true;
       } catch (err) {
         console.warn("ntfy error:", err);

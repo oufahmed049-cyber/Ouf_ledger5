@@ -459,13 +459,17 @@
       <input class="field" id="adm-store-desc">
       <label class="lbl">رقم الواتساب / الهاتف (مثال 2010...)</label>
       <input class="field" id="adm-wa">
-      <label class="lbl">قناة إشعارات التليفون ntfy (اختياري - مثال: ouf-store-948271)</label>
-      <input class="field" id="adm-ntfy-topic" placeholder="اتركها فارغة لو مكتفي بإشعارات اللوحة">
+
+      <label class="lbl">Telegram Bot Token (من @BotFather)</label>
+      <input class="field" id="adm-tg-token" placeholder="مثال: 123456789:AAH...">
+      <label class="lbl">Telegram Chat ID (من @userinfobot)</label>
+      <input class="field" id="adm-tg-chat" placeholder="مثال: 987654321">
+
       <label class="lbl">صورة البنر (اختياري)</label>
       <input class="field" type="file" accept="image/*" onchange="handleImgUpload(event, v => admBanner = v)">
       <button class="btn-primary" onclick="saveStoreSettings()">حفظ البيانات</button>
-      <button type="button" class="btn-light" style="width:100%; margin-top:8px;" onclick="testOwnerNtfyAlert()">
-        <i class="fa-solid fa-paper-plane"></i> اختبار إشعار ntfy الآن
+      <button type="button" class="btn-light" style="width:100%; margin-top:8px;" onclick="testTelegramAlert()">
+        <i class="fa-brands fa-telegram"></i> اختبار إشعار تليجرام الآن
       </button>
 
       <hr style="margin:18px 0;">
@@ -613,7 +617,8 @@
       storeName: "عوف",
       desc: "البحيرة ابوحمص القروي",
       wa: "201000000000",
-      ntfyTopic: "",
+      tgToken: "",
+      tgChatId: "",
       banner: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=1200&q=70",
       logo: "",
       updatedAt: new Date().toLocaleString("ar-EG"),
@@ -1163,50 +1168,58 @@
       alert("تم نسخ الرقم: " + txt);
     };
 
-    async function sendNtfyOwnerAlert(orderRecord, itemsSnapshot, isTest = false) {
-      const topic = (state.config.ntfyTopic || "").trim();
-      if (!topic) {
-        if (isTest) alert("اكتب اسم قناة ntfy واحفظ البيانات الأول.");
+    async function sendTelegramOwnerAlert(orderRecord, itemsSnapshot, isTest = false, overrideToken = "", overrideChatId = "") {
+      const token = (overrideToken || state.config.tgToken || "").trim();
+      const chatId = (overrideChatId || state.config.tgChatId || "").trim();
+
+      if (!token || !chatId) {
+        if (isTest) alert("اكتب Bot Token و Chat ID الخاصين بتليجرام واحفظ البيانات الأول.");
         return false;
       }
 
-      const encodedTopic = encodeURIComponent(topic);
-      const summary = (itemsSnapshot || []).map(i => `${i.title} x${i.qty}`).join(" | ");
-      const textBody = isTest
-        ? "Test Order - OUF Store: Test notification from admin panel"
-        : `New Order ${orderRecord.code} | ${orderRecord.customerName} | ${orderRecord.phone || "-"} | ${orderRecord.paymentMethod} | ${orderRecord.total} EGP | ${summary}`;
+      const lines = isTest
+        ? [
+            `✅ *اختبار إشعارات ${state.config.storeName}*`,
+            `البوت شغال وجاهز لاستقبال الطلبات.`
+          ]
+        : [
+            `🛒 *طلب جديد (${orderRecord.code})*`,
+            `👤 العميل: ${orderRecord.customerName || "عميل"}`,
+            `📞 الموبايل: ${orderRecord.phone || "-"}`,
+            `📍 العنوان: ${orderRecord.address || "-"}`,
+            `💳 الدفع: ${orderRecord.paymentMethod}`,
+            `💰 الإجمالي: *${orderRecord.total} ج.م*`,
+            `📦 المنتجات:`,
+            ...(itemsSnapshot || []).map(i => `• ${i.title} × ${i.qty} (${i.price * i.qty} ج.م)`)
+          ];
 
-      // محاولة 1: POST بسيط بدون هيدرات Preflight
       try {
-        const res = await fetch(`https://ntfy.sh/${encodedTopic}`, {
+        const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
           method: "POST",
-          body: textBody
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: lines.join("\n"),
+            parse_mode: "Markdown"
+          })
         });
-        if (res.ok) {
-          if (isTest) alert("تم إرسال إشعار الاختبار بنجاح، شيك تطبيق ntfy.");
-          return true;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.description || ("HTTP " + res.status));
         }
-      } catch (_) {}
-
-      // محاولة 2: no-cors عشان لو السيرفر استقبل الطلب والمتصفح حجب قراءة الرد
-      try {
-        await fetch(`https://ntfy.sh/${encodedTopic}`, {
-          method: "POST",
-          mode: "no-cors",
-          body: textBody
-        });
-        if (isTest) alert("تم إرسال طلب الاختبار (وضع التوافق). افتح تطبيق ntfy وتأكد من وصوله.");
+        if (isTest) alert("تم إرسال إشعار الاختبار على تليجرام بنجاح.");
         return true;
       } catch (err) {
-        console.warn("ntfy error:", err);
-        if (isTest) alert("فشل إرسال الإشعار لـ ntfy: " + err.message);
+        console.warn("Telegram error:", err);
+        if (isTest) alert("فشل إرسال الإشعار لتليجرام: " + err.message);
         return false;
       }
     }
 
-    window.testOwnerNtfyAlert = function() {
-      state.config.ntfyTopic = document.getElementById("adm-ntfy-topic").value.trim();
-      sendNtfyOwnerAlert(null, [], true);
+    window.testTelegramAlert = function() {
+      const token = document.getElementById("adm-tg-token").value.trim();
+      const chatId = document.getElementById("adm-tg-chat").value.trim();
+      sendTelegramOwnerAlert(null, [], true, token, chatId);
     };
 
     window.submitStoreOrder = async function() {
@@ -1264,7 +1277,7 @@
       }
       state.orders.unshift({ id: orderId, ...orderRecord });
       saveLocalBackup();
-      await sendNtfyOwnerAlert(orderRecord, itemsSnapshot, false);
+      await sendTelegramOwnerAlert(orderRecord, itemsSnapshot, false);
 
       state.cart = [];
       document.getElementById("order-name").value = "";
@@ -1309,7 +1322,8 @@
       document.getElementById("adm-store-name").value = state.config.storeName;
       document.getElementById("adm-store-desc").value = state.config.desc;
       document.getElementById("adm-wa").value = state.config.wa;
-      document.getElementById("adm-ntfy-topic").value = state.config.ntfyTopic || "";
+      document.getElementById("adm-tg-token").value = state.config.tgToken || "";
+      document.getElementById("adm-tg-chat").value = state.config.tgChatId || "";
       renderAdminLists();
       document.getElementById("admin-modal").style.display = "flex";
     };
@@ -1349,7 +1363,8 @@
       state.config.storeName = document.getElementById("adm-store-name").value.trim() || defaultConfig.storeName;
       state.config.desc = document.getElementById("adm-store-desc").value.trim() || defaultConfig.desc;
       state.config.wa = document.getElementById("adm-wa").value.trim() || defaultConfig.wa;
-      state.config.ntfyTopic = document.getElementById("adm-ntfy-topic").value.trim();
+      state.config.tgToken = document.getElementById("adm-tg-token").value.trim();
+      state.config.tgChatId = document.getElementById("adm-tg-chat").value.trim();
       if (window.admBanner) state.config.banner = window.admBanner;
       await persistConfig();
       alert("تم حفظ البيانات");

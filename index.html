@@ -459,11 +459,14 @@
       <input class="field" id="adm-store-desc">
       <label class="lbl">رقم الواتساب / الهاتف (مثال 2010...)</label>
       <input class="field" id="adm-wa">
-      <label class="lbl">قناة إشعارات التليفون ntfy (اختياري - مثال: ouf-orders-99)</label>
+      <label class="lbl">قناة إشعارات التليفون ntfy (اختياري - مثال: ouf-store-948271)</label>
       <input class="field" id="adm-ntfy-topic" placeholder="اتركها فارغة لو مكتفي بإشعارات اللوحة">
       <label class="lbl">صورة البنر (اختياري)</label>
       <input class="field" type="file" accept="image/*" onchange="handleImgUpload(event, v => admBanner = v)">
       <button class="btn-primary" onclick="saveStoreSettings()">حفظ البيانات</button>
+      <button type="button" class="btn-light" style="width:100%; margin-top:8px;" onclick="testOwnerNtfyAlert()">
+        <i class="fa-solid fa-paper-plane"></i> اختبار إشعار ntfy الآن
+      </button>
 
       <hr style="margin:18px 0;">
       <h4 id="adm-orders-heading">سجل الطلبات الواردة والخصومات</h4>
@@ -643,15 +646,12 @@
     window.admProdImg = "";
 
     function getSeenOrderIds() {
-      try {
-        return new Set(JSON.parse(localStorage.getItem(SEEN_ORDERS_KEY) || "[]"));
-      } catch (_) { return new Set(); }
+      try { return new Set(JSON.parse(localStorage.getItem(SEEN_ORDERS_KEY) || "[]")); }
+      catch (_) { return new Set(); }
     }
 
     function saveSeenOrderIds(set) {
-      try {
-        localStorage.setItem(SEEN_ORDERS_KEY, JSON.stringify([...set]));
-      } catch (_) {}
+      try { localStorage.setItem(SEEN_ORDERS_KEY, JSON.stringify([...set])); } catch (_) {}
     }
 
     function playAlertSound() {
@@ -741,9 +741,7 @@
 
         if (!initialLoad && state.isAdminLoggedIn) {
           for (const o of list) {
-            if (!knownIds.has(o.id)) {
-              showOwnerAlert(o);
-            }
+            if (!knownIds.has(o.id)) showOwnerAlert(o);
           }
         }
         list.forEach(o => knownIds.add(o.id));
@@ -1165,21 +1163,39 @@
       alert("تم نسخ الرقم: " + txt);
     };
 
-    async function sendNtfyOwnerAlert(orderRecord, itemsSnapshot) {
+    async function sendNtfyOwnerAlert(orderRecord, itemsSnapshot, isTest = false) {
       const topic = (state.config.ntfyTopic || "").trim();
-      if (!topic) return;
+      if (!topic) {
+        if (isTest) alert("اكتب اسم قناة ntfy واحفظ البيانات الأول.");
+        return false;
+      }
       try {
-        const summary = itemsSnapshot.map(i => `${i.title} x${i.qty}`).join(" | ");
-        await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+        const summary = (itemsSnapshot || []).map(i => `${i.title} x${i.qty}`).join(" | ");
+        const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
           method: "POST",
           headers: {
-            "Title": `Order ${orderRecord.code} - ${orderRecord.total} EGP`,
-            "Priority": "high"
+            "Title": isTest ? "Test Order - OUF Store" : `New Order ${orderRecord.code}`,
+            "Priority": "high",
+            "Tags": "shopping_cart"
           },
-          body: `${orderRecord.customerName} (${orderRecord.phone || "-"}) - ${orderRecord.paymentMethod}: ${summary}`
+          body: isTest
+            ? "Test notification from OUF Store admin panel"
+            : `${orderRecord.customerName} | ${orderRecord.phone || "-"} | ${orderRecord.paymentMethod} | ${orderRecord.total} EGP | ${summary}`
         });
-      } catch (_) {}
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (isTest) alert("تم إرسال إشعار الاختبار بنجاح، شيك تطبيق ntfy.");
+        return true;
+      } catch (err) {
+        console.warn("ntfy error:", err);
+        if (isTest) alert("فشل إرسال الإشعار لـ ntfy: " + err.message);
+        return false;
+      }
     }
+
+    window.testOwnerNtfyAlert = function() {
+      state.config.ntfyTopic = document.getElementById("adm-ntfy-topic").value.trim();
+      sendNtfyOwnerAlert(null, [], true);
+    };
 
     window.submitStoreOrder = async function() {
       if (!state.cart.length) return alert("أضف منتجات أولاً");
@@ -1236,7 +1252,7 @@
       }
       state.orders.unshift({ id: orderId, ...orderRecord });
       saveLocalBackup();
-      sendNtfyOwnerAlert(orderRecord, itemsSnapshot);
+      await sendNtfyOwnerAlert(orderRecord, itemsSnapshot, false);
 
       state.cart = [];
       document.getElementById("order-name").value = "";
